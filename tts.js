@@ -218,10 +218,14 @@ export class TTS {
     #list
     #ranges
     #lastMark
+    #textWalker
+    #granularity
     #serializer = new XMLSerializer()
     constructor(doc, textWalker, highlight, granularity) {
         this.doc = doc
         this.highlight = highlight
+        this.#textWalker = textWalker
+        this.#granularity = granularity
         this.#list = new ListIterator(getBlocks(doc), range => {
             const { entries, ssml } = getFragmentWithMarks(range, textWalker, granularity)
             this.#ranges = new Map(entries)
@@ -255,6 +259,23 @@ export class TTS {
         const [doc] = this.#list.current() ?? []
         if (!doc) return this.next()
         return this.#speak(doc, ssml => this.#getMarkElement(ssml, this.#lastMark))
+    }
+    // Non-destructively return the SSML of up to `count` blocks AHEAD of the live
+    // cursor, in reading order, WITHIN the loaded section. Does NOT move #index,
+    // overwrite #ranges, or clear #lastMark. Returns fewer than `count` (possibly [])
+    // at the end of the section; never renders or turns the page.
+    // MUST NOT call this.highlight — it defaults to renderer.scrollToAnchor (view.js),
+    // so calling it here would scroll/turn the page ahead of playback.
+    peek(count = 1) {
+        const out = []
+        const base = this.#list.index                 // live cursor position (getter)
+        for (let n = 1; n <= count; n++) {
+            const raw = this.#list.rawAt(base + n)     // raw getBlocks range, or undefined
+            if (!raw) break                            // end of loaded section
+            const { ssml } = getFragmentWithMarks(raw, this.#textWalker, this.#granularity)
+            out.push(this.#speak(ssml))                // getNode omitted -> pure serialize
+        }
+        return out
     }
     prev(paused) {
         this.#lastMark = null
