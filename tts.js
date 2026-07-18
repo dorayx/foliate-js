@@ -200,6 +200,18 @@ class ListIterator {
             }
         }
     }
+    // Raw value at absolute index i, growing #arr from #iter as needed.
+    // Does NOT apply #f (no side effects) and does NOT move #index.
+    rawAt(i) {
+        if (i < 0) return undefined
+        while (this.#arr.length <= i) {
+            const { done, value } = this.#iter.next()
+            if (done) break
+            this.#arr.push(value)
+        }
+        return this.#arr[i]
+    }
+    get index() { return this.#index }
 }
 
 export class TTS {
