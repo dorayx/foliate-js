@@ -128,3 +128,75 @@ test('peek from the very start (before start) still reads ahead of block 0', () 
     // ...and start() still begins at block 0.
     assert.deepEqual(texts(tts.start()), ['Alpha one.', 'Alpha two.'])
 })
+
+test('peek honors the instance granularity (not a hardcoded "sentence")', () => {
+    // Cache-key parity depends on peek using this.#granularity. With 'word',
+    // peek's per-word marks must match next()'s per-word marks byte-for-byte;
+    // a hardcoded 'sentence' in peek would diverge and every cache key would miss.
+    const { tts } = makeTTS(FOUR, 'word')
+    tts.start()
+    const [p1] = tts.peek(1)
+    assert.equal(p1, tts.next())
+})
+
+test('non-destructive from a MID-SECTION cursor (base > 0), single instance', () => {
+    // Pallas drives peek from mid-chapter, not just block 0. Prove resume(),
+    // setMark, and the next paragraph advance are all unchanged by a peek taken
+    // with the cursor parked on block 2. Single instance -> no cross-document
+    // range comparison.
+    const { tts, highlights } = makeTTS(FOUR)
+    tts.start() // block 0
+    tts.next()  // block 1
+    tts.next()  // block 2 (Charlie)
+
+    // (1) resume() unchanged by peek. Hold #lastMark fixed at '1' across both
+    // snapshots — setMark mutates #lastMark, so it must not run between them.
+    tts.setMark('1')
+    const resumeBefore = tts.resume()
+    tts.peek(3) // look ahead from mid-section (only block 3 actually remains)
+    const resumeAfter = tts.resume()
+    assert.equal(resumeAfter, resumeBefore, 'resume() unchanged from a mid-section peek')
+
+    // (2) setMark range unchanged by peek (checked after the resume snapshots,
+    // since setMark legitimately moves #lastMark).
+    tts.setMark('0')
+    const markBefore = highlights.at(-1)
+    tts.peek(3)
+    tts.setMark('1')
+    tts.setMark('0')
+    const markAfter = highlights.at(-1)
+    assert.ok(sameRange(markBefore, markAfter), 'setMark range unchanged from a mid-section peek')
+
+    // (3) the spoken cursor still advances to block 3 next.
+    assert.deepEqual(texts(tts.next()), ['Delta one.', 'Delta two.'])
+})
+
+test('non-destructive: prev() and from() still resolve correctly after peek', () => {
+    const { tts, window } = makeTTS(FOUR)
+    tts.start() // block 0
+    tts.next()  // block 1
+    tts.peek(3) // grows the iterator buffer with raw ranges for later blocks
+
+    // prev() walks the peek-grown buffer back to block 0.
+    assert.deepEqual(texts(tts.prev()), ['Alpha one.', 'Alpha two.'])
+
+    // from(range) uses find() over the same peek-grown buffer; it must still
+    // land on the block the range points into and materialize its marks.
+    const charlie = window.document.querySelectorAll('p')[2]
+    const range = window.document.createRange()
+    range.selectNodeContents(charlie)
+    assert.deepEqual(texts(tts.from(range)), ['Charlie one.', 'Charlie two.'])
+})
+
+test('peek is idempotent: same args return the same SSML', () => {
+    const { tts } = makeTTS(FOUR)
+    tts.start()
+    assert.deepEqual(tts.peek(2), tts.peek(2))
+})
+
+test('section-end: over-count truncation from a MIDDLE block (0 < remaining < count)', () => {
+    const { tts } = makeTTS(THREE)
+    tts.start() // block 0 of 3
+    tts.next()  // block 1: only block 2 remains ahead
+    assert.equal(tts.peek(10).length, 1)
+})
